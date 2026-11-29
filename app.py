@@ -3,13 +3,16 @@
 Run it with:
     streamlit run app.py
 
-Five screens, chosen in the sidebar:
+Six screens, chosen in the sidebar menu, in two groups (Plan and View):
   - Plan assignments:  choose the range of weeks, the objective, overwrite
                        and weights, run `plan_weeks` and see the report of
                        every week (uncovered slots, and the unassigned
                        operators as a table with their shifts and training);
                        download the planned weeks (.zip, or one .json per
                        week).
+  - Modify assignments: swap two operators in a planned week, check it
+                       against the rules and replace its history file
+                       (only if valid, after confirming).
   - View assignments:  one week of the history as a table of lines x shifts,
                        its coverage (cells not fully covered in red) and all
                        its assignments (qualified operators in specialist
@@ -45,9 +48,11 @@ from library.loader import (
     load_operators,
     load_planning_input,
 )
-from library.models import MatchWeights
+from library.models import Assignment, MatchWeights, WeekAllocation
 from library.planner import plan_weeks
+from library.solver import validate_week
 from library.utils import iso_week_to_date, sort_iso_weeks
+from library.writer import save_week
 
 SHIFT_ORDER = ["Morning", "Afternoon", "Night"]
 ROLE_ORDER = ["specialist", "qualified", "assistant"]
@@ -491,26 +496,144 @@ def line_rotation_screen(data_dir: Path) -> None:
     full_table(pd.DataFrame(rows).style.apply(color_by_line, axis=None), column_config=columns)
 
 
+def modify_screen(data_dir: Path) -> None:
+    st.header("Modify assignments")
+    st.write("Change a planned week by swapping two operators, then replace its file in the history. "
+             "The week is checked against all the rules; an invalid week cannot be saved.")
+
+    history = load_history(data_dir)
+    if not history:
+        st.info("The history is empty.")
+        return
+    operators = load_operators(data_dir)
+
+    saved = st.session_state.pop("modify-saved", None)
+    if saved:
+        st.success(f"{saved} saved to {week_file(data_dir, saved)}.")
+        st.download_button(f"Download {saved}.json", data=week_file(data_dir, saved).read_bytes(),
+                           file_name=f"{saved}.json", mime="application/json", on_click="ignore")
+
+    period = st.selectbox("Week", [w.period for w in history], index=len(history) - 1, key="modify-week")
+    original = next(w for w in history if w.period == period).assignments
+
+    # Working copy of the week, kept in the session while swapping.
+    state_key = f"modify::{data_dir}::{period}"
+    if state_key not in st.session_state:
+        st.session_state[state_key] = [Assignment(**a.__dict__) for a in original]
+    working: list[Assignment] = st.session_state[state_key]
+
+    def name(operator_id: str) -> str:
+        return operators[operator_id].name if operator_id in operators else "?"
+
+    def describe(operator_id: str) -> str:
+        slot = next((a for a in working if a.operator == operator_id), None)
+        where = f"{slot.line} · {slot.shift} · {slot.role}" if slot else "no assignment"
+        return f"{operator_id} - {name(operator_id)} ({where})"
+
+    # --- Swap -----------------------------------------------------------------
+    st.subheader("Swap two operators")
+    st.caption("Both assigned: they exchange their slots. If the second operator has no assignment this week, "
+               "they take the first operator's slot and the first one is left without assignment.")
+    assigned = sorted({a.operator for a in working}, key=operator_key)
+    everyone = sorted(operators, key=operator_key)
+    c1, c2, c3 = st.columns([5, 5, 1], vertical_alignment="bottom")
+    first = c1.selectbox("Operator", assigned, format_func=describe, key=f"swap-a::{state_key}")
+    second = c2.selectbox("Swap with", [o for o in everyone if o != first], format_func=describe,
+                          key=f"swap-b::{state_key}")
+    if c3.button("Swap", type="primary"):
+        for a in working:
+            if a.operator == first:
+                a.operator = second
+            elif a.operator == second:
+                a.operator = first
+        st.rerun()
+
+    # --- Current state of the week -------------------------------------------------
+    changed = [i for i, (a, b) in enumerate(zip(working, original)) if a.operator != b.operator]
+    st.subheader(f"{period}: {len(working)} assignments")
+    table = pd.DataFrame([{
+        "operator": a.operator, "name": name(a.operator), "line": a.line, "shift": a.shift, "role (slot)": a.role,
+        "level on the line": operators[a.operator].lines.get(a.line, "no training") if a.operator in operators else "?",
+        "before": original[i].operator if i in changed else "",
+    } for i, a in enumerate(working)])
+
+    def highlight_changes(row: pd.Series) -> list[str]:
+        style = "background-color: #dbeafe; color: #1e3a8a" if row.name in changed else ""
+        return [style] * len(row)
+
+    if changed:
+        st.caption(f"In blue: {len(changed)} changed assignment(s); 'before' shows who had the slot.")
+    full_table(table.style.apply(highlight_changes, axis=1),
+               column_config={"operator": st.column_config.TextColumn(pinned=True),
+                              "name": st.column_config.TextColumn(pinned=True)})
+
+    # --- Check and save ----------------------------------------------------------------
+    allocation = WeekAllocation(period=period, assignments=[Assignment(**a.__dict__) for a in working])
+    try:
+        validate_week(allocation, load_planning_input(period, data_dir))
+        valid, problem = True, ""
+    except DataError as error:
+        valid, problem = False, str(error)
+
+    if not changed:
+        st.info("No changes yet.")
+        return
+    if valid:
+        st.success("The modified week follows all the rules.")
+    else:
+        st.error(f"The modified week breaks a rule, so it cannot be saved: {problem}")
+
+    if st.button("Undo all changes"):
+        del st.session_state[state_key]
+        st.rerun()
+
+    target = week_file(data_dir, period)
+    later = [w.period for w in history if iso_week_to_date(w.period) > iso_week_to_date(period)]
+    st.warning(f"Saving will replace {target}.")
+    if later:
+        st.warning(f"Later weeks are already in the history ({', '.join(later)}). They were planned with the "
+                   f"previous version of {period} and may no longer follow the restricted group rules.")
+    confirm = st.checkbox(f"I understand that {target.name} will be replaced", key=f"confirm::{state_key}")
+    if st.button("Save", type="primary", disabled=not (valid and confirm)):
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                save_week(allocation, data_dir, overwrite=True)
+        except DataError as error:
+            st.error(str(error))
+            return
+        del st.session_state[state_key]
+        st.session_state["modify-saved"] = period
+        st.rerun()
+
+
 # --- App -----------------------------------------------------------------------
 
-SCREENS = {
-    "Plan assignments": plan_screen,
-    "View assignments": schedule_screen,
-    "View source data": data_screen,
-    "View operator rotation": operator_rotation_screen,
-    "View line rotation": line_rotation_screen,
+# Sidebar menu, in two groups (user decision): screen function and title of each page.
+MENU = {
+    "Plan": [(plan_screen, "Plan assignments"), (modify_screen, "Modify assignments")],
+    "View": [(schedule_screen, "View assignments"), (data_screen, "View source data"),
+             (operator_rotation_screen, "View operator rotation"), (line_rotation_screen, "View line rotation")],
 }
 
 
 def main() -> None:
     st.set_page_config(page_title="ShiftPlanner", layout="wide")
     st.sidebar.title("ShiftPlanner")
-    screen = st.sidebar.radio("Screen", list(SCREENS))
-    data_dir = Path(st.sidebar.text_input("Data folder", value="data"))
-    if not (data_dir / "source").exists():
-        st.error(f"No data in {data_dir / 'source'}.")
-        return
-    SCREENS[screen](data_dir)
+
+    def page(screen, title: str) -> st.Page:
+        def run() -> None:
+            data_dir = Path(st.session_state.get("data-dir", "data"))
+            if not (data_dir / "source").exists():
+                st.error(f"No data in {data_dir / 'source'}.")
+                return
+            screen(data_dir)
+        run.__name__ = screen.__name__
+        return st.Page(run, title=title, url_path=title.lower().replace(" ", "-"))
+
+    navigation = st.navigation({group: [page(screen, title) for screen, title in pages]
+                                for group, pages in MENU.items()})
+    st.sidebar.text_input("Data folder", value="data", key="data-dir")
+    navigation.run()
 
 
 main()
