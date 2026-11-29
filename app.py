@@ -29,6 +29,7 @@ The app only displays data and calls functions of `library/`; all the logic
 (and its tests) lives there.
 """
 
+import base64
 import contextlib
 import io
 import json
@@ -606,6 +607,35 @@ def modify_screen(data_dir: Path) -> None:
         st.rerun()
 
 
+# --- Logo --------------------------------------------------------------------------
+
+# A small bipartite graph (operators on the left, slots on the right, the matching
+# in color) next to the name. Drawn as SVG and passed to st.logo as a data URI,
+# so no image file is needed.
+LOGO_SVG = """<svg xmlns="http://www.w3.org/2000/svg" width="240" height="48" viewBox="0 0 240 48">
+  <rect x="1" y="1" width="46" height="46" rx="11" fill="#1e3a8a"/>
+  <g stroke="#93c5fd" stroke-width="1.6" opacity="0.55">
+    <line x1="14" y1="13" x2="34" y2="24"/><line x1="14" y1="24" x2="34" y2="13"/>
+    <line x1="14" y1="35" x2="34" y2="24"/>
+  </g>
+  <g stroke="#fbbf24" stroke-width="2.6" stroke-linecap="round">
+    <line x1="14" y1="13" x2="34" y2="13"/><line x1="14" y1="24" x2="34" y2="35"/>
+    <line x1="14" y1="35" x2="34" y2="24"/>
+  </g>
+  <g fill="#ffffff"><circle cx="14" cy="13" r="3.6"/><circle cx="14" cy="24" r="3.6"/><circle cx="14" cy="35" r="3.6"/></g>
+  <g fill="#fbbf24"><rect x="30.5" y="9.5" width="7" height="7" rx="1.5"/><rect x="30.5" y="20.5" width="7" height="7" rx="1.5"/>
+    <rect x="30.5" y="31.5" width="7" height="7" rx="1.5"/></g>
+  <text x="58" y="31" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="22" font-weight="700"
+        fill="#1e3a8a">Shift<tspan fill="#d97706">Planner</tspan></text>
+</svg>"""
+
+ICON_SVG = LOGO_SVG.split("<text")[0].replace('width="240"', 'width="48"').replace('viewBox="0 0 240 48"', 'viewBox="0 0 48 48"') + "</svg>"
+
+
+def svg_data_uri(svg: str) -> str:
+    return "data:image/svg+xml;base64," + base64.b64encode(svg.encode("utf-8")).decode("ascii")
+
+
 # --- App -----------------------------------------------------------------------
 
 # Sidebar menu, in two groups (user decision): screen function and title of each page.
@@ -618,7 +648,8 @@ MENU = {
 
 def main() -> None:
     st.set_page_config(page_title="ShiftPlanner", layout="wide")
-    st.sidebar.title("ShiftPlanner")
+    # Logo above the sidebar menu; the small icon is shown when the sidebar is collapsed.
+    st.logo(svg_data_uri(LOGO_SVG), size="large", icon_image=svg_data_uri(ICON_SVG))
 
     def page(screen, title: str) -> st.Page:
         def run() -> None:

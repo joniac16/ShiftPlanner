@@ -57,7 +57,8 @@ data/                             The real data (for now simulated), committed: 
                                   folder field or --data-dir), and they also allow restoring data/.
 main.py         Command line: parses arguments and calls plan_weeks
 start_app.bat   Windows launcher (user request): double-click to run `uv run --python 3.12 --with-requirements requirements.txt streamlit run app.py` (uv found on PATH or in %USERPROFILE%\.local\bin). CRLF line endings
-app.py          Front end (Streamlit): Plan assignments, View assignments, View source data, View operator rotation and View line rotation screens
+app.py          Front end (Streamlit): sidebar menu in two groups, Plan (Plan assignments, Modify assignments) and
+                View (View assignments, View source data, View operator rotation, View line rotation)
 ```
 
 ## Loader (`library/loader.py`)
@@ -169,11 +170,12 @@ Exit code 0 and a summary per week (assignments, uncovered slots, unassigned ope
 
 ## Front end (`app.py`)
 
-Streamlit app, started with `streamlit run app.py`. Like `main.py`, it only displays data and calls `library/` functions, so it has no tests. Its texts are in English (repository convention). Sidebar menu (screen names chosen by the user; each screen's title matches its menu name) and data folder (default `data`; if it has no `source/`, it only shows an error saying there is no data).
+Streamlit app, started with `streamlit run app.py`. Like `main.py`, it only displays data and calls `library/` functions, so it has no tests. Its texts are in English (repository convention). Sidebar (user decisions): a logo at the top (SVG drawn in `app.py`, `LOGO_SVG`: a small bipartite graph with the matching in color + "ShiftPlanner"; shown with `st.logo`, only the icon when the sidebar is collapsed); the menu, built with `st.navigation` in two groups, **Plan** (Plan assignments, Modify assignments) and **View** (the four view screens), screen names chosen by the user and each screen's title matching its menu name; and the data folder (default `data`; if it has no `source/`, the screen only shows an error saying there is no data).
 
 | Screen | Shows |
 |---|---|
 | Plan assignments | form with start/end year and week (default: the source weeks not in the history yet), objective, overwrite and the six weights; calls `plan_weeks` and shows, per week, assignments, uncovered slots (with candidates), unassigned operators (in an expander, as a whole table: operator, name, available shifts that week, training) and total weight. Errors and `save_week` warnings are shown in the page. Download buttons: all the planned weeks as one `.zip` and each week as its `.json` (the files written to `history/`); the last result is kept in `st.session_state` so it stays on screen after a download |
+| Modify assignments | change a planned week by **swapping two operators** (no editable table, user decision): pick a history week, choose an assigned operator and who to swap with (if the second one has no assignment that week, they take the first one's slot). Read-only whole table of the week, changed rows in blue with a `before` column. After each swap the week is checked with `validate_week`; **an invalid week cannot be saved** (Save disabled, the broken rule shown). Saving replaces `history/<period>.json` with `save_week(overwrite=True)` after a warning (file to be replaced, and later weeks planned with the old version) and a confirmation checkbox; then a download button for the new `.json`. "Undo all changes" restores the saved week |
 | View assignments | a download button for the selected week's `.json`; a history week as a lines x shifts table with names and roles, coverage against that week's demand (covered / needed; cells with fewer operators than needed in red, with a caption counting them; the table is tall enough to show every row), and all assignments with each operator's level on the line (whole table, no inner scroll; rows of a qualified operator covering a specialist slot, the last-resort option, in yellow, with a caption counting them) |
 | View source data | operators with their level per line, lines with their restricted group, and a week's demand and availability; every table is shown whole (no vertical scroll inside it, `full_table` helper in app.py) |
 | View operator rotation | where the chosen operators worked, week after week (to see how each operator rotates). Filters: operators (multiselect, all by default) and range of history weeks (slider). Whole table: one row per operator (`operator` and `name` columns **pinned** while scrolling right), one column per week with `line · shift · role` or empty, colored by line, and the number of weeks assigned |
