@@ -7,10 +7,9 @@ Automatic allocation of factory staff to production lines and shifts, modelled a
 | Branch | Environment | App |
 |---|---|---|
 | `main` | production | <https://shiftplanner-zwrt9xfbaj6xbarynitodx.streamlit.app> |
-| `test` | testing | <https://shiftplanner-yyfr3xq9qox3qnm4zkqvyt.streamlit.app> |
 | `dev` | development | <https://shiftplanner-nk7dbykj2bjhw5sy6l7vug.streamlit.app> |
 
-Each app runs `app.py` from its branch. Changes flow `dev` -> `test` -> `main`. Weeks planned in an online app are lost when the app restarts. To keep them, use the download buttons (a `.zip` with all the planned weeks, or one `.json` per week) and copy the files into `data/history/`.
+Each app runs `app.py` from its branch. Changes flow `dev` -> `main`. Weeks planned in an online app are lost when the app restarts. To keep them, use the download buttons (a `.zip` with all the planned weeks, or one `.json` per week) and copy the files into `data/history/`.
 
 ## Structure
 

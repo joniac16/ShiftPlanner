@@ -7,12 +7,11 @@ Automatic allocation of factory operators to production lines and shifts, modell
 | Branch | Environment | Use | Streamlit app (runs `app.py` of the branch) |
 |---|---|---|---|
 | `dev` | development | **All work happens here** (new functions, fixes, docs). May be unfinished. | https://shiftplanner-nk7dbykj2bjhw5sy6l7vug.streamlit.app |
-| `test` | testing | A version that should already work, to be checked (tests + app) before release. | https://shiftplanner-yyfr3xq9qox3qnm4zkqvyt.streamlit.app |
-| `main` | production | The stable version. Only receives what has passed through `test`. | https://shiftplanner-zwrt9xfbaj6xbarynitodx.streamlit.app |
+| `main` | production | The stable version. Only receives what has been checked in `dev`. | https://shiftplanner-zwrt9xfbaj6xbarynitodx.streamlit.app |
 
-- Changes always flow in one direction: `dev` -> `test` -> `main`, by merge (preferably GitHub Pull Requests).
-- **Never commit directly to `test` or `main`.** If a problem shows up in `test`, fix it in `dev` and merge again.
-- Claude works **only on `dev`** (user decision). Merging `dev` into `test`, or `test` into `main`, is done only when the user asks.
+- Changes always flow in one direction: `dev` -> `main`, by merge (preferably GitHub Pull Requests). There was a `test` branch (and its Streamlit app) between them; it was removed by user decision because it made no sense for now. It can be added back later.
+- **Never commit directly to `main`.** If a problem shows up in `main`, fix it in `dev` and merge again.
+- Claude works **only on `dev`** (user decision). Merging `dev` into `main` is done only when the user asks.
 - All branches contain the whole repository (code, tests, docs, this file). Production is defined by what runs (`app.py`), not by removing files; a clean package can be made with `.gitattributes` `export-ignore` + `git archive` if ever needed.
 - Planned weeks generated in `data/history/` are not committed in any branch (they would travel to `main` with the merges) unless the user asks (e.g. weeks downloaded from an online app that the user wants to keep).
 
