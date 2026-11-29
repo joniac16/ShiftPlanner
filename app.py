@@ -3,7 +3,7 @@
 Run it with:
     streamlit run app.py
 
-Four screens, chosen in the sidebar:
+Five screens, chosen in the sidebar:
   - Plan assignments:  choose the range of weeks, the objective, overwrite
                        and weights, run `plan_weeks` and see the report of
                        every week (uncovered slots, and the unassigned
@@ -16,8 +16,11 @@ Four screens, chosen in the sidebar:
                        slots in yellow); download that week's .json.
   - View source data:  operators and their training, lines, and each week's
                        demand and availability (every table shown whole).
-  - View line rotation: who worked on the chosen lines (or the lines of a
-                       restricted group) week after week, colored by line.
+  - View operator rotation: where the chosen operators worked, week after
+                       week (operator and name columns pinned), colored by line.
+  - View line rotation: who worked on each chosen line and shift (lines
+                       chosen directly or through a restricted group), week
+                       after week (line and shift columns pinned).
 
 The app only displays data and calls functions of `library/`; all the logic
 (and its tests) lives there.
@@ -340,9 +343,26 @@ def data_screen(data_dir: Path) -> None:
         full_table(pd.DataFrame(rows))
 
 
-def rotation_screen(data_dir: Path) -> None:
-    st.header("View line rotation")
-    st.write("Who worked on the chosen lines, week after week, to see how operators rotate.")
+def week_range(history: list, key: str) -> list:
+    """Slider to choose a range of history weeks; returns the chosen weeks."""
+    periods = [w.period for w in history]
+    if len(periods) < 2:
+        return history
+    first, last = st.select_slider("Weeks", options=periods, value=(periods[0], periods[-1]), key=key)
+    return [w for w in history if periods.index(first) <= periods.index(w.period) <= periods.index(last)]
+
+
+LINE_COLORS = ["#dbeafe", "#dcfce7", "#fef3c7", "#fce7f3", "#ede9fe", "#ccfbf1", "#ffedd5", "#e0e7ff"]
+
+
+def operator_key(operator_id: str):
+    """Sort OP2 before OP10."""
+    return (0, int(operator_id[2:])) if operator_id[2:].isdigit() else (1, operator_id)
+
+
+def operator_rotation_screen(data_dir: Path) -> None:
+    st.header("View operator rotation")
+    st.write("Where each chosen operator worked, week after week, to see how they rotate between lines.")
 
     history = load_history(data_dir)
     if not history:
@@ -350,6 +370,60 @@ def rotation_screen(data_dir: Path) -> None:
         return
     lines = load_lines(data_dir)
     operators = load_operators(data_dir)
+
+    ids = sorted(operators, key=operator_key)
+    chosen = st.multiselect("Operators", ids, default=ids,
+                            format_func=lambda o: f"{o} - {operators[o].name}")
+    if not chosen:
+        st.info("Choose at least one operator.")
+        return
+    weeks = week_range(history, key="operator-rotation-weeks")
+
+    # (operator, week) -> (line, "line · shift · role")
+    where: dict[tuple[str, str], tuple[str, str]] = {}
+    for week in weeks:
+        for a in week.assignments:
+            where[(a.operator, week.period)] = (a.line, f"{a.line} · {a.shift} · {a.role}")
+
+    rows, line_of_cell = [], {}
+    for operator_id in chosen:
+        row = {"operator": operator_id, "name": operators[operator_id].name}
+        for week in weeks:
+            line_id, text = where.get((operator_id, week.period), ("", ""))
+            row[week.period] = text
+            line_of_cell[(len(rows), week.period)] = line_id
+        row["weeks assigned"] = sum(1 for week in weeks if (operator_id, week.period) in where)
+        rows.append(row)
+
+    color = {line_id: LINE_COLORS[i % len(LINE_COLORS)] for i, line_id in enumerate(lines)}
+
+    def color_by_line(table: pd.DataFrame) -> pd.DataFrame:
+        styles = pd.DataFrame("", index=table.index, columns=table.columns)
+        for (row, period), line_id in line_of_cell.items():
+            if line_id:
+                styles.loc[row, period] = f"background-color: {color[line_id]}; color: #1f2937"
+        return styles
+
+    st.write(f"{len(rows)} operator(s) in {len(weeks)} week(s). Each cell: line · shift · role, colored by line; "
+             "empty: no assignment that week.")
+    columns = {
+        "operator": st.column_config.TextColumn(pinned=True),
+        "name": st.column_config.TextColumn(pinned=True),
+        # Week columns wide enough to read "L3 · Afternoon · specialist" whole.
+        **{week.period: st.column_config.TextColumn(width=200) for week in weeks},
+    }
+    full_table(pd.DataFrame(rows).style.apply(color_by_line, axis=None), column_config=columns)
+
+
+def line_rotation_screen(data_dir: Path) -> None:
+    st.header("View line rotation")
+    st.write("Who worked on each chosen line and shift, week after week, to see how the people on a line rotate.")
+
+    history = load_history(data_dir)
+    if not history:
+        st.info("The history is empty.")
+        return
+    lines = load_lines(data_dir)
 
     # Restricted groups: group id -> (group, its lines).
     groups: dict[str, tuple] = {}
@@ -369,60 +443,52 @@ def rotation_screen(data_dir: Path) -> None:
     if not chosen:
         st.info("Choose at least one line.")
         return
+    weeks = week_range(history, key="line-rotation-weeks")
 
-    periods = [w.period for w in history]
-    if len(periods) > 1:
-        first, last = st.select_slider("Weeks", options=periods, value=(periods[0], periods[-1]))
-        weeks = [w for w in history if periods.index(first) <= periods.index(w.period) <= periods.index(last)]
-    else:
-        weeks = history
+    st.caption("Lines: " + ", ".join(
+        f"{line_id} ({lines[line_id].restricted_group.id})" if lines[line_id].restricted_group
+        else f"{line_id} (no restricted group)" for line_id in chosen))
 
-    # Restricted group of each chosen line, shown in the legend.
-    legend = []
-    for line_id in chosen:
-        group = lines[line_id].restricted_group
-        legend.append(f"{line_id} ({group.id})" if group else f"{line_id} (no restricted group)")
-    st.caption("Lines: " + ", ".join(legend))
-
-    # One row per operator who worked on a chosen line in the chosen weeks.
-    cells: dict[str, dict[str, tuple[str, str]]] = {}
+    # (line, shift) -> week -> [(role, operator)]
+    people: dict[tuple[str, str], dict[str, list[tuple[str, str]]]] = {}
     for week in weeks:
         for a in week.assignments:
             if a.line in chosen:
-                cells.setdefault(a.operator, {})[week.period] = (a.line, f"{a.line} · {a.shift} · {a.role}")
-    if not cells:
+                people.setdefault((a.line, a.shift), {}).setdefault(week.period, []).append((a.role, a.operator))
+    if not people:
         st.info("Nobody worked on these lines in the chosen weeks.")
         return
 
-    def operator_key(operator_id: str):
-        return (0, int(operator_id[2:])) if operator_id[2:].isdigit() else (1, operator_id)
+    short_role = {"specialist": "S", "qualified": "Q", "assistant": "A"}
+    rows, line_of_row = [], []
+    for line_id in chosen:
+        for shift in sorted({sh for (ln, sh) in people if ln == line_id}, key=shift_sort_key):
+            row = {"line": line_id, "shift": shift}
+            for week in weeks:
+                found = sorted(people[(line_id, shift)].get(week.period, []),
+                               key=lambda x: (ROLE_ORDER.index(x[0]), operator_key(x[1])))
+                row[week.period] = ", ".join(f"{op} ({short_role[role]})" for role, op in found)
+            rows.append(row)
+            line_of_row.append(line_id)
 
-    rows, line_of_cell = [], {}
-    for operator_id in sorted(cells, key=operator_key):
-        row = {"operator": operator_id, "name": operators[operator_id].name if operator_id in operators else "?"}
-        for week in weeks:
-            line_id, text = cells[operator_id].get(week.period, ("", ""))
-            row[week.period] = text
-            line_of_cell[(len(rows), week.period)] = line_id
-        row["weeks"] = len(cells[operator_id])
-        rows.append(row)
-
-    palette = ["#dbeafe", "#dcfce7", "#fef3c7", "#fce7f3", "#ede9fe", "#ccfbf1", "#ffedd5"]
-    color = {line_id: palette[i % len(palette)] for i, line_id in enumerate(chosen)}
+    color = {line_id: LINE_COLORS[i % len(LINE_COLORS)] for i, line_id in enumerate(lines)}
 
     def color_by_line(table: pd.DataFrame) -> pd.DataFrame:
         styles = pd.DataFrame("", index=table.index, columns=table.columns)
-        for (row, period), line_id in line_of_cell.items():
-            if line_id:
-                styles.loc[row, period] = f"background-color: {color[line_id]}; color: #1f2937"
+        for row, line_id in enumerate(line_of_row):
+            for week in weeks:
+                if table.loc[row, week.period]:
+                    styles.loc[row, week.period] = f"background-color: {color[line_id]}; color: #1f2937"
         return styles
 
-    st.write(f"{len(rows)} operator(s) on {', '.join(chosen)} in {len(weeks)} week(s). "
-             "Each cell: line · shift · role; empty: not on these lines that week. "
-             "'weeks': number of those weeks on these lines.")
-    # Week columns wide enough to read "L3 · Afternoon · specialist" whole.
-    week_columns = {week.period: st.column_config.TextColumn(width=200) for week in weeks}
-    full_table(pd.DataFrame(rows).style.apply(color_by_line, axis=None), column_config=week_columns)
+    st.write(f"{len(rows)} line/shift row(s) in {len(weeks)} week(s). Each cell: the operators who worked "
+             "there that week, with their role (S = specialist, Q = qualified, A = assistant); empty: nobody.")
+    columns = {
+        "line": st.column_config.TextColumn(pinned=True),
+        "shift": st.column_config.TextColumn(pinned=True),
+        **{week.period: st.column_config.TextColumn(width=260) for week in weeks},
+    }
+    full_table(pd.DataFrame(rows).style.apply(color_by_line, axis=None), column_config=columns)
 
 
 # --- App -----------------------------------------------------------------------
@@ -431,7 +497,8 @@ SCREENS = {
     "Plan assignments": plan_screen,
     "View assignments": schedule_screen,
     "View source data": data_screen,
-    "View line rotation": rotation_screen,
+    "View operator rotation": operator_rotation_screen,
+    "View line rotation": line_rotation_screen,
 }
 
 
