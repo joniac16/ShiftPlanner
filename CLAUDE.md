@@ -57,7 +57,7 @@ data/                             The real data (for now simulated), committed: 
                                   each one works as a data folder (e.g. "data/backup/1" in the app's Data
                                   folder field or --data-dir), and they also allow restoring data/.
 main.py         Command line: parses arguments and calls plan_weeks
-app.py          Front end (Streamlit): Plan assignments, View assignments and View source data screens
+app.py          Front end (Streamlit): Plan assignments, View assignments, View source data and View line rotation screens
 ```
 
 ## Loader (`library/loader.py`)
@@ -176,6 +176,7 @@ Streamlit app, started with `streamlit run app.py`. Like `main.py`, it only disp
 | Plan assignments | form with start/end year and week (default: the source weeks not in the history yet), objective, overwrite and the six weights; calls `plan_weeks` and shows, per week, assignments, uncovered slots (with candidates), unassigned operators (in an expander, as a whole table: operator, name, available shifts that week, training) and total weight. Errors and `save_week` warnings are shown in the page. Download buttons: all the planned weeks as one `.zip` and each week as its `.json` (the files written to `history/`); the last result is kept in `st.session_state` so it stays on screen after a download |
 | View assignments | a download button for the selected week's `.json`; a history week as a lines x shifts table with names and roles, coverage against that week's demand (covered / needed; cells with fewer operators than needed in red, with a caption counting them; the table is tall enough to show every row), and all assignments with each operator's level on the line (whole table, no inner scroll; rows of a qualified operator covering a specialist slot, the last-resort option, in yellow, with a caption counting them) |
 | View source data | operators with their level per line, lines with their restricted group, and a week's demand and availability; every table is shown whole (no vertical scroll inside it, `full_table` helper in app.py) |
+| View line rotation | who worked on the chosen lines week after week, to see how operators rotate. Lines chosen **by restricted group** (its lines, with its limits shown) or **by lines** (multiselect); range of history weeks (slider). Whole table: one row per operator who worked on those lines (name, one column per week with `line · shift · role` or empty, number of weeks), cells colored by line, week columns wide enough to read |
 
 Download buttons exist because weeks planned in the online (Streamlit Cloud) apps only live on that server: the user downloads them and adds them to `data/history/` in the repository by hand (user decision, instead of committing from the app).
 

@@ -3,7 +3,7 @@
 Run it with:
     streamlit run app.py
 
-Three screens, chosen in the sidebar:
+Four screens, chosen in the sidebar:
   - Plan assignments:  choose the range of weeks, the objective, overwrite
                        and weights, run `plan_weeks` and see the report of
                        every week (uncovered slots, and the unassigned
@@ -16,6 +16,8 @@ Three screens, chosen in the sidebar:
                        slots in yellow); download that week's .json.
   - View source data:  operators and their training, lines, and each week's
                        demand and availability (every table shown whole).
+  - View line rotation: who worked on the chosen lines (or the lines of a
+                       restricted group) week after week, colored by line.
 
 The app only displays data and calls functions of `library/`; all the logic
 (and its tests) lives there.
@@ -72,11 +74,11 @@ def shift_sort_key(shift: str):
     return (SHIFT_ORDER.index(shift) if shift in SHIFT_ORDER else len(SHIFT_ORDER), shift)
 
 
-def full_table(table) -> None:
+def full_table(table, **options) -> None:
     """Show a table (DataFrame or Styler) tall enough for every row, so there is
-    no vertical scroll inside it."""
+    no vertical scroll inside it. Extra options go to `st.dataframe`."""
     rows = len(table.data) if hasattr(table, "data") else len(table)
-    st.dataframe(table, hide_index=True, height=35 * (rows + 1) + 3)
+    st.dataframe(table, hide_index=True, height=35 * (rows + 1) + 3, **options)
 
 
 def week_file(data_dir: Path, period: str) -> Path:
@@ -338,12 +340,98 @@ def data_screen(data_dir: Path) -> None:
         full_table(pd.DataFrame(rows))
 
 
+def rotation_screen(data_dir: Path) -> None:
+    st.header("View line rotation")
+    st.write("Who worked on the chosen lines, week after week, to see how operators rotate.")
+
+    history = load_history(data_dir)
+    if not history:
+        st.info("The history is empty.")
+        return
+    lines = load_lines(data_dir)
+    operators = load_operators(data_dir)
+
+    # Restricted groups: group id -> (group, its lines).
+    groups: dict[str, tuple] = {}
+    for line in lines.values():
+        if line.restricted_group is not None:
+            groups.setdefault(line.restricted_group.id, (line.restricted_group, []))[1].append(line.id)
+
+    modes = ["By restricted group", "By lines"] if groups else ["By lines"]
+    mode = st.radio("Choose", modes, horizontal=True)
+    if mode == "By restricted group":
+        group_id = st.selectbox("Restricted group", list(groups))
+        group, chosen = groups[group_id]
+        st.caption(f"{group_id}: lines {', '.join(chosen)}; at most {group.max_consecutive_weeks} consecutive "
+                   f"week(s) in the group, then at least {group.min_rest_weeks} week(s) of rest.")
+    else:
+        chosen = st.multiselect("Lines", list(lines), default=list(lines)[:1])
+    if not chosen:
+        st.info("Choose at least one line.")
+        return
+
+    periods = [w.period for w in history]
+    if len(periods) > 1:
+        first, last = st.select_slider("Weeks", options=periods, value=(periods[0], periods[-1]))
+        weeks = [w for w in history if periods.index(first) <= periods.index(w.period) <= periods.index(last)]
+    else:
+        weeks = history
+
+    # Restricted group of each chosen line, shown in the legend.
+    legend = []
+    for line_id in chosen:
+        group = lines[line_id].restricted_group
+        legend.append(f"{line_id} ({group.id})" if group else f"{line_id} (no restricted group)")
+    st.caption("Lines: " + ", ".join(legend))
+
+    # One row per operator who worked on a chosen line in the chosen weeks.
+    cells: dict[str, dict[str, tuple[str, str]]] = {}
+    for week in weeks:
+        for a in week.assignments:
+            if a.line in chosen:
+                cells.setdefault(a.operator, {})[week.period] = (a.line, f"{a.line} · {a.shift} · {a.role}")
+    if not cells:
+        st.info("Nobody worked on these lines in the chosen weeks.")
+        return
+
+    def operator_key(operator_id: str):
+        return (0, int(operator_id[2:])) if operator_id[2:].isdigit() else (1, operator_id)
+
+    rows, line_of_cell = [], {}
+    for operator_id in sorted(cells, key=operator_key):
+        row = {"operator": operator_id, "name": operators[operator_id].name if operator_id in operators else "?"}
+        for week in weeks:
+            line_id, text = cells[operator_id].get(week.period, ("", ""))
+            row[week.period] = text
+            line_of_cell[(len(rows), week.period)] = line_id
+        row["weeks"] = len(cells[operator_id])
+        rows.append(row)
+
+    palette = ["#dbeafe", "#dcfce7", "#fef3c7", "#fce7f3", "#ede9fe", "#ccfbf1", "#ffedd5"]
+    color = {line_id: palette[i % len(palette)] for i, line_id in enumerate(chosen)}
+
+    def color_by_line(table: pd.DataFrame) -> pd.DataFrame:
+        styles = pd.DataFrame("", index=table.index, columns=table.columns)
+        for (row, period), line_id in line_of_cell.items():
+            if line_id:
+                styles.loc[row, period] = f"background-color: {color[line_id]}; color: #1f2937"
+        return styles
+
+    st.write(f"{len(rows)} operator(s) on {', '.join(chosen)} in {len(weeks)} week(s). "
+             "Each cell: line · shift · role; empty: not on these lines that week. "
+             "'weeks': number of those weeks on these lines.")
+    # Week columns wide enough to read "L3 · Afternoon · specialist" whole.
+    week_columns = {week.period: st.column_config.TextColumn(width=200) for week in weeks}
+    full_table(pd.DataFrame(rows).style.apply(color_by_line, axis=None), column_config=week_columns)
+
+
 # --- App -----------------------------------------------------------------------
 
 SCREENS = {
     "Plan assignments": plan_screen,
     "View assignments": schedule_screen,
     "View source data": data_screen,
+    "View line rotation": rotation_screen,
 }
 
 
