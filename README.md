@@ -26,6 +26,7 @@ data/           The data used by the app and main.py (for now, simulated data):
                 data folder: --data-dir data/backup/1, or the app's "Data folder" field)
 main.py         Command line entry point (plan_weeks)
 app.py          Web front end (Streamlit)
+start_app.bat   Windows: double-click to start the web front end (uses uv)
 ```
 
 ## Usage
@@ -46,6 +47,12 @@ Or use the web front end (screens: Plan assignments, View assignments, View sour
 
 ```bash
 streamlit run app.py
+```
+
+On Windows with [uv](https://docs.astral.sh/uv/), double-click `start_app.bat` (or run the same command it uses):
+
+```bash
+uv run --python 3.12 --with-requirements requirements.txt streamlit run app.py
 ```
 
 To go back to the starting point locally, remove the planned weeks that are not in git (the first command only lists them):

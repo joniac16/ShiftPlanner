@@ -57,6 +57,7 @@ data/                             The real data (for now simulated), committed: 
                                   each one works as a data folder (e.g. "data/backup/1" in the app's Data
                                   folder field or --data-dir), and they also allow restoring data/.
 main.py         Command line: parses arguments and calls plan_weeks
+start_app.bat   Windows launcher (user request): double-click to run `uv run --python 3.12 --with-requirements requirements.txt streamlit run app.py` (uv found on PATH or in %USERPROFILE%\.local\bin). CRLF line endings
 app.py          Front end (Streamlit): Plan assignments, View assignments, View source data, View operator rotation and View line rotation screens
 ```
 
