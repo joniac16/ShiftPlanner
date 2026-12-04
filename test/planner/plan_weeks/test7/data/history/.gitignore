@@ -1,0 +1,6 @@
+# Weeks written by the test (2027-W5 onwards); only the 4 history weeks are part of the dummy data.
+*.json
+!2027-W1.json
+!2027-W2.json
+!2027-W3.json
+!2027-W4.json
