@@ -69,3 +69,9 @@ Run the tests:
 ```bash
 python -m pytest -v -s
 ```
+
+The whole suite takes about 2.5 minutes because of the stress test in `test/planner/plan_weeks/test7/` (1000 operators, 100 weeks planned). Its planned weeks stay in that test's `data/history/`; to look at them in the app, use `test/planner/plan_weeks/test7/data` as data folder. Its data can be regenerated with:
+
+```bash
+python test/planner/plan_weeks/test7/generate_data.py
+```

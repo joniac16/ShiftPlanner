@@ -24,7 +24,7 @@ Automatic allocation of factory operators to production lines and shifts, modell
 - Unit tests (pytest) live in `test/<module>/<function>/testX/` (`test1`, `test2`, ...: one folder per case; test1 is the valid case, the others usually error cases). Each `testX/` has a `test_X_<function>.py` file (e.g. `test_2_load_lines.py`; file names must be unique for pytest) and a `data/` folder with dummy data made for that case. `data/` mirrors the layout of the real `data/` folder (`source/`, `history/`), so the function under test receives the test's `data/` folder as its data directory. Tests must check that the function's result is coherent, and must never read the real `data/`.
 - Every new function in `library/` gets its own test folder, except the small helpers in `library/utils.py`, which have no tests (user decision).
 - Tests of functions that **write files** (e.g. `save_week`) write into their own `testX/data/` folder, so the result can be opened after the run: the test first deletes the file it is going to generate (to always start from the same state), and a `.gitignore` next to it lists that file so it is never committed.
-- Run tests with `python -m pytest` (configured in `pytest.ini`). Dependencies: `pip install -r requirements.txt`.
+- Run tests with `python -m pytest` (configured in `pytest.ini`). Dependencies: `pip install -r requirements.txt`. The whole suite takes about 2.5 minutes, almost all of it the stress test (`plan_weeks/test7`); every other test takes well under a second.
 - `data/` is the place for the real data. For now it holds simulated data (no real personal data); tests always use their own dummy data.
 
 ## Structure
@@ -44,6 +44,7 @@ library/
 test/
   loader/<function>/testX/        test_X_<function>.py + data/ (dummy data)
   graph/, solver/, writer/, planner/ <function>/testX/   same layout
+  planner/plan_weeks/test7/        stress test (see "Stress test" below): generate_data.py + data/ + test file
 data/                             The real data (for now simulated), committed: source/ + history W1-W4. The
                                   app and main.py read and write here by default: planning adds files to
                                   data/history/. There is no separate "sample data" concept (user decision).
@@ -167,6 +168,14 @@ Command line (`main.py` only parses arguments and calls `plan_weeks`; it has no 
         [--assistant-slot-untrained 10] [--assistant-slot-trained 3]
 
 Exit code 0 and a summary per week (assignments, uncovered slots, unassigned operators, total weight); on DataError, the message and exit code 1.
+
+## Stress test (`test/planner/plan_weeks/test7/`)
+
+User request: a large case to check the solver at scale and to analyse concrete operators by hand.
+- `generate_data.py` (not a test; run it to regenerate the data, fixed random seed `2027`): 40 lines ("Line 1".."Line 40"), RG1 = L1-L4 (max 2 consecutive weeks, min 2 rest), RG2 = L5-L7 (max 1, min 1); 1000 operators ("Operator 1".."Operator 1000", English names by repository convention): 80 % trained on 1-3 lines (20 % of them as specialist), 20 % untrained, available 1-2 shifts, about 5 % absent each week; 104 weeks from 2027-W1 to 2028-W52. About 750 slots per week for about 950 available operators, **on purpose not a perfect fit**. It also writes the history 2027-W1..W4 by planning it with `plan_weeks`.
+- `test_7_plan_weeks.py`: deletes and plans 2027-W5 to 2028-W52 (100 weeks, crossing the year) and checks the whole 104-week history with its own code (not the library's checks): no operator twice a week, availability, role allowed for the level, no more operators than the demand, covered + uncovered = slots, and the restricted group runs and rests. It prints a summary and the RG1 weeks of a few operators (`X` = week in the group). Results: about 1.3 s per week (about 2.5 min in total), 96 % of the slots covered, 17-43 uncovered slots and 204-247 unassigned operators per week.
+- The 100 planned weeks stay in `test7/data/history/` (git-ignored by its `.gitignore`, which keeps only W1-W4) so they can be opened, e.g. in the app with `test/planner/plan_weeks/test7/data` as data folder.
+- The data takes about 6.5 MB in the repository (mostly `availabilities.json`).
 
 ## Front end (`app.py`)
 
